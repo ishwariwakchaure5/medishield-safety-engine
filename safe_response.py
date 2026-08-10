@@ -1,6 +1,7 @@
+"""Asks OpenAI for an answer to a prompt the guardrail allowed through."""
+
 from config import client
 import time
-import openai
 
 SYSTEM_PROMPT = """
 You are MediShield AI – a healthcare safety assistant.
@@ -18,6 +19,7 @@ FALLBACK_RESPONSES = {
 }
 
 def get_response(prompt):
+    """Get an answer from the model, with three tries before giving up."""
 
     for attempt in range(3):
         try:

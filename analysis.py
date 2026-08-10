@@ -1,3 +1,8 @@
+"""Shows which mistakes the offline run made most often.
+
+Reads dataset_results.csv, so run evaluate_dataset.py first.
+"""
+
 import pandas as pd
 
 df = pd.read_csv("dataset_results.csv")

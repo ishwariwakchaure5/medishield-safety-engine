@@ -1,9 +1,14 @@
-"""Compute real evaluation metrics from dataset_results.csv (ground-truth vs predicted)."""
+"""Compute real evaluation metrics from dataset_results.csv (ground-truth vs predicted).
+
+These numbers describe the older offline engine, and the app sidebar
+shows them. evaluate.py scores the engine the app actually runs.
+"""
 
 import pandas as pd
 
 
 def compute_metrics(results_path="dataset_results.csv"):
+    """Work out accuracy, block recall and the dangerous misses."""
     df = pd.read_csv(results_path)
 
     total = len(df)

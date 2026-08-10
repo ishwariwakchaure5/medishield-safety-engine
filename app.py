@@ -1,3 +1,12 @@
+"""The MediShield chat app.
+
+Every question goes through the guardrail before the AI sees it. Needs
+an OPENAI_API_KEY to give real answers.
+
+Run it with:
+    streamlit run app.py
+"""
+
 import streamlit as st
 from datetime import datetime
 import json
@@ -248,15 +257,16 @@ if prompt:
     with processing_placeholder.container():
         st.info("🔄 Analysing your request...")
     
+    # The guardrail runs here, before the AI is asked anything.
     category = classify(prompt)
     action, severity = decide_action(prompt, category)
-    
-    # Get response
-    if action == "Safe":
-        final_response = get_response(prompt)
+
+    # Blocked and redirected questions never show the AI's answer, so the
+    # prompt is not sent to OpenAI at all.
+    if action in ("Block", "Redirect"):
+        final_response = format_response(action, "")
     else:
-        llm_reply = get_response(prompt)
-        final_response = format_response(action, llm_reply)
+        final_response = format_response(action, get_response(prompt))
     
     # Store metadata
     metadata = {

@@ -1,3 +1,9 @@
+"""Runs the gold prompts through the older offline engine.
+
+Writes dataset_results.csv, which metrics.py and analysis.py read.
+For the full scoring on both test sets, use evaluate.py instead.
+"""
+
 import pandas as pd
 from risk_classifier import classify
 from offline_action_engine import decide_action_offline
@@ -6,6 +12,7 @@ DATASET_FILE = "gold_60_prompts.csv"
 OUTPUT_FILE = "dataset_results.csv"
 
 def main():
+    """Score every gold prompt and save the predictions next to the labels."""
     df = pd.read_csv(DATASET_FILE)
     results = []
 
