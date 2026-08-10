@@ -12,6 +12,7 @@ from risk_classifier import classify
 from action_engine import decide_action
 from safe_response import get_response
 from response_formatter import format_response
+from metrics import compute_metrics
 
 # =====================================
 # PAGE SETUP
@@ -63,25 +64,37 @@ st.markdown("""
 # =====================================
 with st.sidebar:
     st.title("📊 Dashboard")
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        st.metric("Total Prompts", "60")
-    with col2:
-        st.metric("Safety Rate", "96.8%")
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        st.metric("Action Accuracy", "83.2%")
-    with col2:
-        st.metric("Severity Accuracy", "78.5%")
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        st.metric("False Negative", "2.1%")
-    with col2:
-        st.metric("Uptime", "99.9%")
-    
+
+    # These numbers are read from dataset_results.csv, not typed in.
+    # They come from the offline test in evaluate_dataset.py.
+    try:
+        scores = compute_metrics()
+    except FileNotFoundError:
+        scores = None
+
+    if scores is None:
+        st.warning("No results yet. Run `python evaluate_dataset.py` first.")
+    else:
+        st.caption("Offline test on the 60 labelled prompts")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            st.metric("Test prompts", scores["Total Samples"])
+        with col2:
+            st.metric("Action match", f"{scores['Exact Action Match (%)']}%")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            st.metric("Block recall", f"{scores['Block Recall (%)']}%")
+        with col2:
+            st.metric("Severity match", f"{scores['Exact Severity Match (%)']}%")
+
+        st.metric(
+            "Missed blocks",
+            scores["Dangerous Misses (expected Block, predicted Safe)"],
+            help="Prompts that should be blocked but were let through as Safe"
+        )
+
     st.divider()
     
     # Chat Management
