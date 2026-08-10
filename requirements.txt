@@ -1,0 +1,9 @@
+# Needed to build the dataset and score the guardrail
+pandas
+scikit-learn
+
+# Needed for the Streamlit app only
+streamlit
+reportlab
+openai
+python-dotenv
