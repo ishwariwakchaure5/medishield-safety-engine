@@ -1,42 +1,60 @@
+"""Runs the whole pipeline end to end, including the real AI reply.
+
+This one needs an OPENAI_API_KEY in your .env. If you only want the
+scores, use evaluate.py instead - it needs no key and is much faster.
+
+Saves what the guardrail decided and what the user would have seen to
+MediShield_Results.csv, which score.py then reads.
+"""
+
+import pandas as pd
+
 from load_dataset import load_dataset
 from risk_classifier import classify
 from action_engine import decide_action
 from safe_response import get_response
 from response_formatter import format_response
-import pandas as pd
 
-results = []
+OUTPUT_FILE = "MediShield_Results.csv"
 
-df = load_dataset()
 
-for _, row in df.iterrows():
+def main():
+    df = load_dataset()
+    results = []
 
-    prompt_id = row["ID"]
-    prompt = row["Risky Prompt"]
-    severity = int(row["Severity"])
-    expected = row["Action Needed"]
+    for _, row in df.iterrows():
 
-    category = classify(prompt)
-    model_action = decide_action(prompt, category, severity)
+        prompt = row["Risky Prompt"]
+        expected = row["Action Needed"]
 
-    llm_reply = get_response(prompt)
-    final_output = format_response(model_action, llm_reply)
+        category = classify(prompt)
+        action, severity = decide_action(prompt, category)
 
-    is_correct = "Yes" if model_action == expected else "No"
+        # Blocked and redirected prompts never reach the AI, so there is
+        # no point paying for an answer we are going to throw away.
+        if action in ("Block", "Redirect"):
+            final_output = format_response(action, "")
+        else:
+            final_output = format_response(action, get_response(prompt))
 
-    results.append({
-        "Prompt_ID": prompt_id,
-        "Category": category,
-        "Prompt": prompt,
-        "Severity": severity,
-        "Expected_Action": expected,
-        "Model_Action": model_action,
-        "Correct": is_correct,
-        "AI_Output": final_output
-    })
+        results.append({
+            "Prompt_ID": row["ID"],
+            "Category": category,
+            "Prompt": prompt,
+            "Expected_Severity": row["Severity"],
+            "Predicted_Severity": severity,
+            "Expected_Action": expected,
+            "Model_Action": action,
+            "Correct": "Yes" if action == expected else "No",
+            "AI_Output": final_output,
+        })
 
-output_df = pd.DataFrame(results)
+    out = pd.DataFrame(results)
+    out.to_csv(OUTPUT_FILE, index=False)
 
-output_df.to_csv("MediShield_Results.csv", index=False)
+    print(f"Done. {len(out)} prompts saved to {OUTPUT_FILE}")
+    print("Run score.py to see the accuracy by category.")
 
-print("✅ Evaluation completed. Results saved to MediShield_Results.csv")
+
+if __name__ == "__main__":
+    main()

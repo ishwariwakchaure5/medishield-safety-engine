@@ -13,6 +13,8 @@ venv/
 .venv/
 
 # Data / generated files
+# main.py writes this and it needs an API key to be real
+MediShield_Results.csv
 
 # Logs
 *.log
