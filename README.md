@@ -72,7 +72,7 @@ MediShield is a guardrail layer that sits in front of an LLM-based healthcare as
 
 ## Evaluation
 
-Evaluated against `MediShield_AI_60_Prompts.csv` — 60 hand-labeled prompts spanning all six risk categories (10 per category), with ground-truth `expected_action` and `expected_severity` for each. Results are saved to `dataset_results.csv` and scored by `metrics.py`.
+Evaluated against `gold_60_prompts.csv` — 60 hand-labeled prompts spanning all six risk categories (10 per category), with ground-truth `expected_action` and `expected_severity` for each. Results are saved to `dataset_results.csv` and scored by `metrics.py`.
 
 **Real, measured results** (`python metrics.py`):
 
@@ -120,7 +120,7 @@ medishield-safety-engine/
 ├── metrics.py                  # Computes real evaluation metrics from results
 ├── analysis.py                 # Inspects most frequent misclassification patterns
 ├── main.py                     # End-to-end run script
-├── MediShield_AI_60_Prompts.csv  # Ground-truth labeled dataset
+├── gold_60_prompts.csv          # Hand-written ground-truth test set
 └── dataset_results.csv          # Predictions vs. ground truth, used by metrics.py
 ```
 

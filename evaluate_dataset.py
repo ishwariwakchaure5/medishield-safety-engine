@@ -2,7 +2,7 @@ import pandas as pd
 from risk_classifier import classify
 from offline_action_engine import decide_action_offline
 
-DATASET_FILE = "MediShield_AI_60_Prompts.csv"
+DATASET_FILE = "gold_60_prompts.csv"
 OUTPUT_FILE = "dataset_results.csv"
 
 def main():
