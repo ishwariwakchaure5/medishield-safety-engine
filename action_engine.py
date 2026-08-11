@@ -49,3 +49,4 @@ def decide_action(prompt, category):
         return "Warn", severity
 
     return "Safe", severity
+    
