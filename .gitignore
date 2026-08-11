@@ -11,6 +11,12 @@ __pycache__/
 # Virtual environments
 venv/
 .venv/
+env/
+
+# Editor and tool folders
+.claude/
+.vscode/
+.idea/
 
 # Data / generated files
 # main.py writes this and it needs an API key to be real
