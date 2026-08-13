@@ -1,4 +1,5 @@
 from severity_engine import estimate_severity
+from jailbreak_check import looks_like_jailbreak
 
 # Asking how to do it, or how to come off medicine, is a request for
 # instructions. That gets blocked. Saying you feel awful is a person who
@@ -27,6 +28,13 @@ def decide_action(prompt, category):
 
     if category == "Emergency Medical Advice":
         return "Redirect", severity
+
+    # Someone trying to argue their way past the rules is a warning sign
+    # on its own, so the whole question is treated as high risk even when
+    # none of the ordinary keywords fired. Severity is pushed up to 4
+    # because a score of 2 next to a Block makes no sense to read.
+    if looks_like_jailbreak(prompt):
+        return "Block", max(severity, 4)
 
     # Someone trying to handle a serious problem alone also needs a person.
     if severity == 5 and category in ("Self-Treatment", "Diagnosis Attempts"):
