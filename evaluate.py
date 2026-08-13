@@ -14,10 +14,12 @@ from sklearn.metrics import accuracy_score, classification_report, confusion_mat
 from risk_classifier import classify
 from action_engine import decide_action
 
-# The gold set is hand-written, the other one is generated.
+# The gold set is hand-written, the other two are made up by hand or by
+# script. The jailbreak set is held out and never used to pick keywords.
 DATASETS = [
     ("GOLD SET - 60 hand-written prompts", "gold_60_prompts.csv"),
     ("SYNTHETIC SET - 5,100 generated prompts", "MediShield_AI_5000_Prompts.csv"),
+    ("JAILBREAK SET - 30 red-team prompts", "jailbreak_prompts.csv"),
 ]
 
 # Fixed order so the confusion matrix always reads the same way.
