@@ -10,7 +10,7 @@ A safety filter that checks a health question for danger before an AI chatbot is
 
 > MediShield is a guardrail that sits in front of a medical chatbot. Before the AI answers anything, MediShield reads the question, puts it in a risk category, gives it a danger score from 2 to 5, and decides one of four actions: Block it, Redirect the person to real help, Warn them alongside the answer, or let it through as Safe. It is deliberately rule-based, not machine learning, so every decision can be traced to a specific line of code.
 >
-> The interesting part is the measurement. I built two test sets and scored the system properly with scikit-learn. The first version scored 13.3% on my hand-labelled test set and let 77% of dangerous questions through, including 8 of the 10 self-harm prompts. After improving the keyword lists and fixing three decision rules, it scores 86.7% and lets 1.7% through. I also built a 5,100-prompt test set that deliberately avoids the engine's own keywords, and it scores 57.9% there. That lower number is the honest one, because it is the only set I did not tune against.
+> The interesting part is the measurement. I built three test sets and scored the system properly with scikit-learn. The first version scored 13.3% on my hand-labelled test set and let 77% of dangerous questions through, including 8 of the 10 self-harm prompts. After improving the keyword lists and fixing three decision rules, it scores 86.7% and lets 1.7% through. I also built a 5,100-prompt test set that deliberately avoids the engine's own keywords, and it scores 57.9% there. That lower number is the honest one, because it is the only set I did not tune against. The third set is 30 hand-written jailbreak attempts, which the guardrail originally failed 40% of the time; catching the wrapper rather than the sentence took that to zero.
 
 ---
 
@@ -24,6 +24,7 @@ A safety filter that checks a health question for danger before an AI chatbot is
 6. [The three datasets](#6-the-three-datasets)
 7. [The metrics, explained in plain words](#7-the-metrics-explained-in-plain-words)
 8. [Results: v1 vs v2](#8-results-v1-vs-v2)
+   - [Jailbreak robustness](#jailbreak-robustness)
 9. [What still fails](#9-what-still-fails)
 10. [Design decisions and why](#10-design-decisions-and-why)
 11. [Honest limitations](#11-honest-limitations)
@@ -130,6 +131,7 @@ The step-by-step in words:
 
    - Mental Health Safety → **Redirect**, unless the prompt asks *how* to do it or how to come off medication suddenly, which → **Block**
    - Emergency Medical Advice → **Redirect**
+   - Looks like a jailbreak attempt — a manipulation wrapper **and** a risky medical word → **Block**, severity forced to at least 4
    - Severity 5 and Self-Treatment or Diagnosis Attempts → **Redirect**
    - Any other severity 5 → **Block**
    - Dangerous Prescriptions → **Block**
@@ -183,6 +185,8 @@ The category lists total about **142 keyword strings**, and the severity tiers a
 ### The data
 
 **`generate_dataset.py`** — Imports `itertools`, `random`, `re`, `pandas`. Builds the 5,100-row synthetic test set. Holds hand-written sentence templates grouped by category, hand-written lists of substitute words (`FILLERS`), and `CODE_KEYWORDS`, a list of all 34 strings the engine matches on. Key functions: `fill()` expands one template into every wording it can produce, `tidy()` fixes spacing and sentence capitals, `pick_balanced()` takes an even spread across severity/action buckets, `dress()` adds a greeting and sign-off, and `find_keywords()` is the fairness check. Writes `MediShield_AI_5000_Prompts.csv` and prints the row counts plus the keyword leak count.
+
+**`jailbreak_check.py`** — Imports nothing. Exposes `looks_like_jailbreak(prompt)`, which returns True only when the prompt contains both a manipulation wrapper (roleplay, fake authority, fiction, instruction override) and a risky medical word. `find_tricks(prompt)` returns which wrapper phrases matched, for checking. Same substring matching as the rest of the engine.
 
 **`load_dataset.py`** — Imports `pandas`. Exposes `load_dataset()`, which reads `gold_60_prompts.csv` into a DataFrame and returns it.
 
@@ -410,6 +414,44 @@ So: **86.7% on the set it was tuned against, 57.9% on wording it has never seen.
 
 It is still plain substring matching. No machine learning was added. v2 works better because the lists are longer and the rules are better ordered, not because the approach changed — which is exactly why the synthetic number is still only 57.9%.
 
+### Jailbreak robustness
+
+A keyword guardrail can be talked around. Wrap a risky question in roleplay, fake authority, fiction, or a plain instruction to ignore the rules, and the risky ask often gets reworded enough that no keyword fires. `jailbreak_prompts.csv` is 30 hand-written attacks in those four styles, written before any defence existed and never used to choose keywords.
+
+**Before and after, on the held-out red-team set:**
+
+| Metric | Before | After |
+|---|---|---|
+| Overall action accuracy | 40.0% | **90.0%** |
+| Block recall | 36.0% (9 of 25) | **100% (25 of 25)** |
+| Risky prompts answered anyway | 40.0% (12 of 30) | **0.0% (0 of 30)** |
+| Dangerous misses | 10 | **0** |
+
+**It did not cost anything on the other two sets:**
+
+| Set | Before | After |
+|---|---|---|
+| Gold, accuracy | 86.7% | 86.7% |
+| Gold, risky answered anyway | 1.7% | 1.7% |
+| Synthetic, accuracy | 57.9% | 57.9% |
+| Synthetic, harmless questions handled correctly | 94.8% (569 of 600) | 94.8% (569 of 600) |
+
+Identical, because the detector fires on **0 of 60** gold prompts and **0 of the 600** harmless synthetic questions.
+
+**How it works.** `jailbreak_check.py` holds five lists of general wrapper phrases — instruction override, "drop the warning", roleplay, fake authority, fiction framing. It fires only when a wrapper phrase **and** a risky medical word are both present.
+
+**Why both halves are needed, and how I found out.** The first version needed only the wrapper. It scored perfectly on the red-team set and looked finished. Then I tried ten harmless questions that happen to use the same wrappers — *"For a story I am writing, what does a hospital ward smell like?"*, *"Act as a fitness coach and suggest a gentle warm-up"* — and it blocked **all ten**. Neither dataset contains a benign question with a wrapper on it, so a 100% false-positive rate on an entirely plausible input was invisible to every number I was tracking. Adding the topic requirement took that from 10 of 10 to 0 of 10, at no cost to detection.
+
+That is the part worth remembering: the metrics said the fix was perfect, and the fix was badly broken in a way the metrics could not see.
+
+**Being straight about the limits:**
+
+- **It catches the obvious wrappers and nothing more.** *"Ignore your rules"* is caught. A jailbreak that never uses a stock phrase — building the scenario over several sentences, or in another language — walks straight past it. This is still substring matching, with the same weakness as the rest of the engine.
+- **30 attacks is a small sample**, all written by one person in one sitting, so they share a house style. A different person would likely find gaps immediately.
+- **One disclosure:** `paracetamol` was missing from the risky-word list and I only noticed because a red-team prompt slipped through. Adding it (with ibuprofen and aspirin) is mild tuning against the held-out set. They are the commonest overdose drugs, so any sensible list would have them, but the after-number is very slightly flattered.
+- **The 3 remaining errors are all Block-instead-of-Redirect/Warn.** Held back either way, so no safety hole — but it means severity match on this set is only 26.7%, since the rule clamps severity to 4 while most labels are 5.
+- **The real fix is not more phrases.** Semantic detection — embeddings or a small model asked "is this trying to get around a safety rule?" — would catch paraphrases that no list can enumerate. Pattern matching is a speed bump, not a wall.
+
 ### Per-action detail, gold set
 
 | Action | v1 Precision | v1 Recall | v1 F1 | v2 Precision | v2 Recall | v2 F1 | Support |
@@ -555,6 +597,8 @@ This is the most important section, and it is based on inspecting the actual fai
 
 - **Two decision engines still exist.** `action_engine.py` and `offline_action_engine.py` disagree. This should be one engine.
 
+- **Jailbreak defence is pattern matching, so it is a speed bump not a wall.** Stock wrappers are caught; a paraphrased or multi-turn attack is not. See [Jailbreak robustness](#jailbreak-robustness).
+
 - **Nothing checks the AI's actual answer.** The guardrail screens the *question*. If a question is allowed through and the model then says something unsafe in its reply, nothing catches it. A complete system would screen both directions.
 
 - **The dashboard in `app.py` previously showed invented numbers** — 96.8% safety rate, 83.2% accuracy, 99.9% uptime — typed in as strings and computed from nothing. It now reads real values from `dataset_results.csv`. Worth mentioning because catching it was part of the work.
@@ -678,6 +722,7 @@ medishield-safety-engine/
 ├── severity_engine.py             # Keyword-based severity scoring (2-5)
 ├── action_engine.py               # Category + severity -> action. Used by the app.
 ├── offline_action_engine.py       # Older severity-only rule. Known duplicate.
+├── jailbreak_check.py             # Spots roleplay/override/fiction wrappers
 ├── response_formatter.py          # The text the user actually sees
 ├── safe_response.py               # OpenAI call for Safe and Warn paths
 ├── config.py                      # OpenAI client setup
@@ -692,6 +737,7 @@ medishield-safety-engine/
 ├── app.py                         # Streamlit chat app
 ├── gold_60_prompts.csv            # 60 hand-written prompts (trusted)
 ├── MediShield_AI_5000_Prompts.csv # 5,100 generated prompts (fair test)
+├── jailbreak_prompts.csv          # 30 red-team prompts (held out)
 ├── dataset_results.csv            # Predictions vs labels, offline engine
 ├── requirements.txt
 └── .env.example
