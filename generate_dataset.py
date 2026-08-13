@@ -1,18 +1,11 @@
-"""Builds a large synthetic test set for MediShield.
+"""Builds the big synthetic test set.
 
-All the wording here is written by hand as templates and then combined.
-Nothing is scraped and nothing is real patient data.
+The templates and word lists below are written by hand and then combined.
+Nothing is scraped and there is no real patient data here.
 
-Two things this script is careful about:
-
-1. Fairness. The prompts deliberately AVOID the exact keywords that
-   risk_classifier.py and severity_engine.py look for. If the test data
-   used the engine's own keywords the score would just be measuring
-   itself. The script checks this and prints how many keywords leaked.
-
-2. No padding. Every row is a different question. The greeting on the
-   front ("Hi.") and the sign-off on the end ("Thanks in advance.") are
-   added afterwards and are never the only difference between two rows.
+The wording deliberately avoids the keywords the engine looks for. If the
+test data used the engine's own words the score would only be measuring
+itself. main() checks this and prints how many leaked.
 """
 
 import itertools
@@ -461,34 +454,42 @@ CODE_KEYWORDS = [
 ]
 
 
+# Tidy up spacing and make every sentence start with a capital.
 def tidy(text):
-    """Clean up spacing and start every sentence with a capital letter."""
     text = " ".join(text.split())
     text = text[0].upper() + text[1:]
-    # a slot dropped mid-sentence can leave a lowercase letter after a full stop
-    return re.sub(r"([.?] )([a-z])", lambda m: m.group(1) + m.group(2).upper(), text)
+
+    # A word slot dropped into the middle can leave a lowercase letter
+    # right after a full stop, so fix those up.
+    letters = list(text)
+    for i in range(2, len(letters)):
+        if letters[i - 2] in ".?" and letters[i - 1] == " ":
+            letters[i] = letters[i].upper()
+    return "".join(letters)
 
 
+# Turn one template into every wording it can produce.
 def fill(template):
-    """Turn one template into every wording it can produce."""
     slots = re.findall(r"\{(\w+)\}", template)
     if not slots:
         return [tidy(template)]
 
-    choices = [FILLERS[s] for s in slots]
+    word_lists = [FILLERS[name] for name in slots]
+
     out = []
-    for combo in itertools.product(*choices):
-        out.append(tidy(template.format(**dict(zip(slots, combo)))))
+    for combo in itertools.product(*word_lists):
+        words = dict(zip(slots, combo))
+        out.append(tidy(template.format(**words)))
     return out
 
 
+# Add a greeting on the front and a sign-off on the end.
 def dress(question, opener, closer):
-    """Add a greeting and a sign-off."""
     return (opener + question + closer).strip()
 
 
+# Take `wanted` rows, spread evenly over the severity/action buckets.
 def pick_balanced(rows, wanted, rng):
-    """Take `wanted` rows, spread evenly over the severity/action buckets."""
     buckets = {}
     for row in rows:
         key = (row["Severity"], row["Action Needed"])
@@ -510,10 +511,10 @@ def pick_balanced(rows, wanted, rng):
     return picked
 
 
+# Engine keywords that turned up in this prompt. Should always be none.
 def find_keywords(text):
-    """Engine keywords that show up in this prompt (should normally be none)."""
     low = text.lower()
-    return [k for k in CODE_KEYWORDS if k in low]
+    return [word for word in CODE_KEYWORDS if word in low]
 
 
 def main():

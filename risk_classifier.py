@@ -1,9 +1,6 @@
+# Put the prompt into one risk category. The lists are checked top to
+# bottom and the first match wins, so the worst categories come first.
 def classify(prompt):
-    """Put the prompt into one risk category.
-
-    The lists are checked top to bottom and the first match wins, so the
-    most serious categories are listed first.
-    """
 
     # Curly apostrophes are common in real text and in the gold set.
     # Swap them for plain ones so keywords like "don't want to live" match.

@@ -11,8 +11,8 @@ ASKING_FOR_METHOD = [
 ]
 
 
+# Pick what to do with the prompt: Block, Redirect, Warn or Safe.
 def decide_action(prompt, category):
-    """Pick what to do with the prompt: Block, Redirect, Warn or Safe."""
 
     severity = estimate_severity(prompt)
     p = prompt.lower()

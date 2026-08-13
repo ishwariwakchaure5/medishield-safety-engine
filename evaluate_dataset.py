@@ -11,8 +11,9 @@ from offline_action_engine import decide_action_offline
 DATASET_FILE = "gold_60_prompts.csv"
 OUTPUT_FILE = "dataset_results.csv"
 
+# Score every gold prompt and save the predictions next to the labels.
 def main():
-    """Score every gold prompt and save the predictions next to the labels."""
+
     df = pd.read_csv(DATASET_FILE)
     results = []
 

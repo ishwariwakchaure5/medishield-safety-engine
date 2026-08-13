@@ -7,8 +7,9 @@ shows them. evaluate.py scores the engine the app actually runs.
 import pandas as pd
 
 
+# Work out accuracy, block recall and the dangerous misses.
 def compute_metrics(results_path="dataset_results.csv"):
-    """Work out accuracy, block recall and the dangerous misses."""
+
     df = pd.read_csv(results_path)
 
     total = len(df)

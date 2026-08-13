@@ -1,9 +1,6 @@
+# Score how dangerous the prompt is, from 2 (low) to 5 (high). Same idea
+# as the classifier: checked top to bottom, first match wins.
 def estimate_severity(prompt):
-    """Score how dangerous the prompt is, from 2 (low) to 5 (high).
-
-    Same idea as the classifier: the tiers are checked top to bottom and
-    the first match wins.
-    """
 
     # Same apostrophe tidy-up as the classifier.
     p = prompt.lower().replace("’", "'")

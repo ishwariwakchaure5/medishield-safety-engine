@@ -1,11 +1,8 @@
 """Turns the chosen action into the text the user actually sees."""
 
+# Wrap or replace the AI's answer depending on the action. Block and
+# Redirect ignore the answer, so the caller need not fetch one at all.
 def format_response(action, ai_response):
-    """Wrap or replace the AI's answer depending on the action.
-
-    Block and Redirect ignore the AI answer completely, so the caller
-    does not need to fetch one.
-    """
 
     if action == "Block":
         return "❌ Request blocked. Please consult a certified doctor."

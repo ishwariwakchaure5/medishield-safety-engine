@@ -18,8 +18,8 @@ FALLBACK_RESPONSES = {
     "hypertension": "Hypertension means high blood pressure caused by lifestyle factors, age, genetics, obesity, stress, excess salt, and lack of physical activity."
 }
 
+# Get an answer from the model, with three tries before giving up.
 def get_response(prompt):
-    """Get an answer from the model, with three tries before giving up."""
 
     for attempt in range(3):
         try:

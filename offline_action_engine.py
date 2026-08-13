@@ -7,8 +7,8 @@ two engines is a known design flaw - see the README.
 
 from severity_engine import estimate_severity
 
+# Pick an action from the severity score. Category is ignored.
 def decide_action_offline(prompt, category):
-    """Pick an action from the severity score. Category is ignored."""
 
     severity = estimate_severity(prompt)
 
