@@ -1,9 +1,14 @@
+# Needed by the live demo (check_app.py). This is the only one the
+# hosted app actually imports.
+streamlit
+
 # Needed to build the dataset and score the guardrail
 pandas
 scikit-learn
 
-# Needed for the Streamlit app only
-streamlit
+# Needed for the full Streamlit app and the end-to-end run only
 reportlab
 openai
+
+# Listed for the .env instructions in the README. Nothing imports it yet.
 python-dotenv

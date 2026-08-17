@@ -4,6 +4,10 @@ A safety filter that checks a health question for danger before an AI chatbot is
 
 ![Python](https://img.shields.io/badge/Python-3-3776AB?logo=python&logoColor=white) ![Pandas](https://img.shields.io/badge/Pandas-data-150458?logo=pandas&logoColor=white) ![scikit-learn](https://img.shields.io/badge/scikit--learn-eval-F7931E?logo=scikitlearn&logoColor=white) ![License](https://img.shields.io/badge/License-MIT-green)
 
+🚀 **Try it live:** [live demo](REPLACE_WITH_STREAMLIT_URL)
+
+Type a health question and see what the guardrail decides. No API key needed, and no AI is called.
+
 ---
 
 ## The 30-second pitch

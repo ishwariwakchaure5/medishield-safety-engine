@@ -1,0 +1,14 @@
+# Theme for the hosted app. The colours match the verdict cards in
+# check_app.py, and the theme is pinned to light on purpose so those
+# cards always sit on a background they were picked to work against.
+
+[theme]
+base = "light"
+primaryColor = "#1b6b3a"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f6f8"
+textColor = "#1f2328"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
