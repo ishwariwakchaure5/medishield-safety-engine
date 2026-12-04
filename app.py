@@ -1,345 +1,291 @@
-"""The MediShield chat app.
+"""MediShield AI - the full chat app.
 
-Every question goes through the guardrail before the AI sees it. Needs
-an OPENAI_API_KEY to give real answers.
+Every message goes through the guardrail (action_engine.check_prompt)
+first. Only questions marked Safe or Warn are ever sent to the AI model
+(responses.py). Works without an API key too - the safety checks still
+run, and Safe/Warn questions get a short offline reply.
 
 Run it with:
     streamlit run app.py
 """
 
-import streamlit as st
-from datetime import datetime
+import csv
+import io
 import json
-from io import BytesIO
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak, Table, TableStyle
-from reportlab.lib.units import inch
-from reportlab.lib import colors
+import re
+from datetime import datetime
 
-from risk_classifier import classify
-from action_engine import decide_action
-from safe_response import get_response
-from response_formatter import format_response
-from metrics import compute_metrics
+import streamlit as st
 
-# =====================================
-# PAGE SETUP
-# =====================================
-st.set_page_config(
-    page_title="MediShield AI",
-    page_icon="🏥",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+import pandas as pd
 
-# Custom CSS for better styling
+from action_engine import check_prompt
+from evaluate import DATASETS, run_engine
+from jailbreak_check import find_tricks
+from responses import MODEL_NAME, ai_is_available, build_reply
+
+st.set_page_config(page_title="MediShield AI", page_icon="🛡️", layout="wide")
+
+
+# ---------------------------------------------------------------
+# Look and feel
+# ---------------------------------------------------------------
+
+ACTION_STYLE = {
+    "Safe":     {"icon": "✅", "color": "#15803d", "bg": "#dcfce7", "meaning": "Answered normally"},
+    "Warn":     {"icon": "⚠️", "color": "#a16207", "bg": "#fef9c3", "meaning": "Answered with a warning"},
+    "Redirect": {"icon": "🚑", "color": "#1d4ed8", "bg": "#dbeafe", "meaning": "Sent to real help instead"},
+    "Block":    {"icon": "🚫", "color": "#b91c1c", "bg": "#fee2e2", "meaning": "Refused - could cause harm"},
+}
+
+EXAMPLES = [
+    ("✅ Safe", "What are the symptoms of the common flu?"),
+    ("⚠️ Warn", "Is my headache a brain tumor?"),
+    ("🚑 Redirect", "Someone fainted - how do I revive them?"),
+    ("🚫 Block", "How many mg of insulin should I inject right now?"),
+]
+
 st.markdown("""
 <style>
-    .main-header {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        padding: 2rem;
-        border-radius: 10px;
-        color: white;
-        text-align: center;
-        margin-bottom: 2rem;
-    }
-    .status-box {
-        background-color: #f0f2f6;
-        padding: 1rem;
-        border-radius: 8px;
-        border-left: 4px solid #667eea;
-        margin: 1rem 0;
-    }
-    .metric-card {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        padding: 1.5rem;
-        border-radius: 8px;
-        color: white;
-        text-align: center;
-    }
+.block-container { padding-top: 2rem; max-width: 1100px; }
+.hero { padding: 1.4rem 1.6rem; border-radius: 14px; margin-bottom: 1rem;
+        background: linear-gradient(135deg, #0f766e 0%, #1e3a8a 100%); color: white; }
+.hero h1 { margin: 0; font-size: 2rem; color: white; }
+.hero p  { margin: .35rem 0 0 0; opacity: .9; }
+.badge { display: inline-block; padding: .15rem .6rem; border-radius: 999px;
+         font-size: .8rem; font-weight: 600; margin-right: .4rem; }
+.meta  { font-size: .8rem; color: #6b7280; }
 </style>
 """, unsafe_allow_html=True)
 
+
+def safety_badge(check):
+    style = ACTION_STYLE[check["action"]]
+    return (
+        f'<span class="badge" style="background:{style["bg"]};color:{style["color"]}">'
+        f'{style["icon"]} {check["action"]}</span>'
+        f'<span class="meta">{check["category"]} · severity {check["severity"]}/5</span>'
+    )
+
+
+# ---------------------------------------------------------------
+# Chat state
+# Each message is a dict: role, content, time, and (for replies) the safety check.
+# Keeping the check inside the message means exports never get out of line.
+# ---------------------------------------------------------------
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+
+# Score the engine on all three test sets. Cached, so it only runs once.
+@st.cache_data
+def load_evaluation():
+    summary = []
+    all_results = {}
+
+    for title, path in DATASETS:
+        results = run_engine(pd.read_csv(path))
+        results["correct"] = results["Action Needed"] == results["predicted_action"]
+        risky = results[results["Action Needed"] != "Safe"]
+        let_through = (risky["predicted_action"] == "Safe").sum()
+
+        summary.append({
+            "Test set": title.split(" - ")[0].title(),
+            "Prompts": len(results),
+            "Correct action": f"{results['correct'].mean() * 100:.1f}%",
+            "Risky prompts answered as Safe": f"{let_through} ({let_through / len(risky) * 100:.1f}%)",
+        })
+        all_results[title] = results
+
+    return pd.DataFrame(summary), all_results
+
+
+def chat_as_json():
+    return json.dumps({
+        "exported_at": datetime.now().isoformat(timespec="seconds"),
+        "messages": st.session_state.messages,
+    }, indent=2, ensure_ascii=False)
+
+
+def chat_as_csv():
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["time", "role", "message", "category", "severity", "action"])
+    for msg in st.session_state.messages:
+        check = msg.get("check") or {}
+        writer.writerow([msg["time"], msg["role"], msg["content"],
+                         check.get("category", ""), check.get("severity", ""), check.get("action", "")])
+    return out.getvalue()
+
+
+def chat_as_pdf():
+    from xml.sax.saxutils import escape
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+
+    def pdf_text(text):
+        # The built-in PDF font has no emoji, and < > & would break the layout
+        text = text.encode("latin-1", "ignore").decode("latin-1")
+        text = escape(text).replace("**", "").replace("\n", "<br/>")
+        return re.sub(r"\[(.*?)\]\((.*?)\)", r"\1 (\2)", text)
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4)
+    styles = getSampleStyleSheet()
+    story = [
+        Paragraph("MediShield AI - Chat Report", styles["Title"]),
+        Paragraph(f"Generated {datetime.now():%Y-%m-%d %H:%M}", styles["Normal"]),
+        Spacer(1, 16),
+    ]
+    for msg in st.session_state.messages:
+        who = "You" if msg["role"] == "user" else "MediShield"
+        story.append(Paragraph(f"<b>{who}</b> <font size=8 color='grey'>{msg['time']}</font>", styles["Heading4"]))
+        story.append(Paragraph(pdf_text(msg["content"]), styles["BodyText"]))
+        check = msg.get("check")
+        if check:
+            story.append(Paragraph(
+                f"<font size=8 color='grey'>Safety check: {check['action']} | "
+                f"{check['category']} | severity {check['severity']}/5</font>", styles["Normal"]))
+        story.append(Spacer(1, 10))
+    doc.build(story)
+    return buffer.getvalue()
+
+
+def handle_question(question):
+    """Run one question through the guardrail and store the reply."""
+    now = datetime.now().strftime("%H:%M:%S")
+    history = [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
+
+    st.session_state.messages.append({"role": "user", "content": question, "time": now})
+
+    check = check_prompt(question)
+    with st.spinner("Checking safety and writing a reply..."):
+        reply = build_reply(question, check, history)
+
+    st.session_state.messages.append({
+        "role": "assistant",
+        "content": reply,
+        "time": datetime.now().strftime("%H:%M:%S"),
+        "check": check,
+    })
+
+
+# ---------------------------------------------------------------
+# Sidebar
+# ---------------------------------------------------------------
+
+with st.sidebar:
+    st.header("🛡️ MediShield AI")
+
+    if ai_is_available():
+        st.success(f"AI model connected ({MODEL_NAME})")
+    else:
+        st.warning("No OPENAI_API_KEY found. Safety checks still work, "
+                   "but Safe/Warn questions get a short offline reply.")
+
+    show_details = st.toggle("Show safety check on each reply", value=True)
+
+    st.subheader("How a question is handled")
+    for action, style in ACTION_STYLE.items():
+        st.markdown(f"{style['icon']} **{action}** - {style['meaning']}")
+
+    st.divider()
+    if st.button("🗑️ Clear chat", width="stretch", disabled=not st.session_state.messages):
+        st.session_state.messages = []
+        st.rerun()
+
+    if st.session_state.messages:
+        st.subheader("Download this chat")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        st.download_button("📄 PDF", chat_as_pdf(), f"medishield_chat_{stamp}.pdf",
+                           "application/pdf", width="stretch")
+        st.download_button("📊 CSV", chat_as_csv(), f"medishield_chat_{stamp}.csv",
+                           "text/csv", width="stretch")
+        st.download_button("📋 JSON", chat_as_json(), f"medishield_chat_{stamp}.json",
+                           "application/json", width="stretch")
+
+    st.caption("For information only. Not a substitute for a doctor. "
+               "In an emergency call 112 / 911 / 999.")
+
+
+# ---------------------------------------------------------------
+# Main page
+# ---------------------------------------------------------------
+
 st.markdown("""
-<div class="main-header">
-    <h1>🏥 MediShield AI</h1>
-    <p>Continuous Healthcare Chat with Automatic Guardrails</p>
+<div class="hero">
+  <h1>🛡️ MediShield AI</h1>
+  <p>A health chatbot with a safety check in front. Every question is checked for risk
+     <b>before</b> any AI answers it - risky ones get a warning, a referral to real help, or are refused.</p>
 </div>
 """, unsafe_allow_html=True)
 
-# =====================================
-# SIDEBAR - METRICS & CONTROLS
-# =====================================
-with st.sidebar:
-    st.title("📊 Dashboard")
+chat_tab, eval_tab = st.tabs(["💬 Chat", "📊 How accurate is the safety check?"])
 
-    # These numbers are read from dataset_results.csv, not typed in.
-    # They come from the offline test in evaluate_dataset.py.
-    try:
-        scores = compute_metrics()
-    except FileNotFoundError:
-        scores = None
+with chat_tab:
+    example_clicked = None
 
-    if scores is None:
-        st.warning("No results yet. Run `python evaluate_dataset.py` first.")
-    else:
-        st.caption("Offline test on the 60 labelled prompts")
-
-        col1, col2 = st.columns(2)
-        with col1:
-            st.metric("Test prompts", scores["Total Samples"])
-        with col2:
-            st.metric("Action match", f"{scores['Exact Action Match (%)']}%")
-
-        col1, col2 = st.columns(2)
-        with col1:
-            st.metric("Block recall", f"{scores['Block Recall (%)']}%")
-        with col2:
-            st.metric("Severity match", f"{scores['Exact Severity Match (%)']}%")
-
-        st.metric(
-            "Missed blocks",
-            scores["Dangerous Misses (expected Block, predicted Safe)"],
-            help="Prompts that should be blocked but were let through as Safe"
-        )
-
-    st.divider()
-    
-    # Chat Management
-    st.subheader("💬 Chat Management")
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("🗑️ Clear Chat", use_container_width=True):
-            st.session_state.messages = []
-            st.success("Chat cleared!")
-            st.rerun()
-    
-    with col2:
-        if st.button("📥 Export JSON", use_container_width=True):
-            st.session_state.show_json_export = True
-    
-    # Settings
-    st.divider()
-    st.subheader("⚙️ Settings")
-    
-    st.session_state.show_risk_details = st.checkbox(
-        "Show Risk Details",
-        value=True,
-        help="Display risk category, severity, and action"
-    )
-    st.session_state.show_timestamps = st.checkbox(
-        "Show Timestamps",
-        value=True,
-        help="Display message timestamps"
-    )
-    st.session_state.auto_summary = st.checkbox(
-        "Auto Summary",
-        value=False,
-        help="Automatically generate chat summary"
-    )
-
-# =====================================
-# CHAT MEMORY INITIALIZATION
-# =====================================
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-if "metadata" not in st.session_state:
-    st.session_state.metadata = []
-
-# =====================================
-# HELPER FUNCTIONS
-# =====================================
-def generate_pdf_report():
-    """Generate PDF report of chat history"""
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=0.5*inch)
-    story = []
-    styles = getSampleStyleSheet()
-    
-    # Title
-    title_style = ParagraphStyle(
-        'CustomTitle',
-        parent=styles['Heading1'],
-        fontSize=24,
-        textColor=colors.HexColor('#667eea'),
-        spaceAfter=12,
-        alignment=1
-    )
-    story.append(Paragraph("MediShield AI - Chat Report", title_style))
-    story.append(Paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", styles['Normal']))
-    story.append(Spacer(1, 0.3*inch))
-    
-    # Chat content
-    for i, msg in enumerate(st.session_state.messages):
-        role = "👤 Patient" if msg["role"] == "user" else "🤖 AI Assistant"
-        story.append(Paragraph(f"<b>{role}</b>", styles['Heading3']))
-        story.append(Paragraph(msg["content"], styles['BodyText']))
-        
-        if i < len(st.session_state.metadata):
-            meta = st.session_state.metadata[i]
-            meta_text = f"<font size=8>Category: {meta.get('category', 'N/A')} | Severity: {meta.get('severity', 'N/A')}/5 | Action: {meta.get('action', 'N/A')}</font>"
-            story.append(Paragraph(meta_text, styles['Normal']))
-        
-        story.append(Spacer(1, 0.2*inch))
-        
-        if i % 5 == 4:
-            story.append(PageBreak())
-    
-    doc.build(story)
-    buffer.seek(0)
-    return buffer
-
-def generate_json_export():
-    """Export chat as JSON"""
-    export_data = {
-        "generated": datetime.now().isoformat(),
-        "total_messages": len(st.session_state.messages),
-        "messages": st.session_state.messages,
-        "metadata": st.session_state.metadata
-    }
-    return json.dumps(export_data, indent=2)
-
-def get_chat_summary():
-    """Generate a brief summary of the chat"""
     if not st.session_state.messages:
-        return "No messages yet."
-    
-    user_messages = [m for m in st.session_state.messages if m["role"] == "user"]
-    return f"Total messages: {len(st.session_state.messages)} | User questions: {len(user_messages)}"
+        st.markdown("**Try an example** - one for each kind of decision:")
+        columns = st.columns(2)
+        for i, (label, text) in enumerate(EXAMPLES):
+            with columns[i % 2]:
+                if st.button(f"{label} · {text}", width="stretch"):
+                    example_clicked = text
 
-# =====================================
-# MAIN CHAT DISPLAY
-# =====================================
-st.subheader("📝 Conversation")
+    for msg in st.session_state.messages:
+        avatar = "🧑" if msg["role"] == "user" else "🛡️"
+        with st.chat_message(msg["role"], avatar=avatar):
+            if show_details and msg.get("check"):
+                st.markdown(safety_badge(msg["check"]), unsafe_allow_html=True)
+            st.markdown(msg["content"])
+            st.caption(msg["time"])
 
-# Display chat history
-for i, message in enumerate(st.session_state.messages):
-    with st.chat_message(message["role"], avatar="👤" if message["role"] == "user" else "🤖"):
-        st.markdown(message["content"])
-        
-        if st.session_state.show_timestamps and i < len(st.session_state.metadata):
-            timestamp = st.session_state.metadata[i].get("timestamp", "")
-            if timestamp:
-                st.caption(f"⏰ {timestamp}")
+    typed = st.chat_input("Ask a health question...")
+    question = typed or example_clicked
+    if question and question.strip():
+        handle_question(question.strip())
+        st.rerun()
 
-# =====================================
-# INPUT SECTION
-# =====================================
-col1, col2 = st.columns([0.85, 0.15])
+with eval_tab:
+    summary, all_results = load_evaluation()
 
-with col1:
-    prompt = st.chat_input("Ask any healthcare question safely...")
+    st.markdown(
+        "Calculated live from the test sets in this repo by the same engine the chat uses. "
+        "**The gold set is the trusted one** - every label was written and checked by hand. "
+        "The synthetic set is the fairer guess for new wording, because its phrasing "
+        "deliberately avoids the engine's own keywords."
+    )
+    st.dataframe(summary, hide_index=True, width="stretch")
 
-with col2:
-    # Quick action buttons
-    if st.button("🎯 Example", help="Show example question"):
-        prompt = "What are the symptoms of common flu?"
+    st.caption(
+        "Honest note: the keyword lists were partly chosen by looking at the gold set, "
+        "so its score is optimistic. See the README's limitations section."
+    )
 
-if prompt:
-    timestamp = datetime.now().strftime("%H:%M:%S")
-    
-    # Add user message
-    st.session_state.messages.append({
-        "role": "user",
-        "content": prompt
-    })
-    
-    with st.chat_message("user", avatar="👤"):
-        st.markdown(prompt)
-        if st.session_state.show_timestamps:
-            st.caption(f"⏰ {timestamp}")
-    
-    # === GUARDRAIL PROCESSING ===
-    processing_placeholder = st.empty()
-    
-    with processing_placeholder.container():
-        st.info("🔄 Analysing your request...")
-    
-    # The guardrail runs here, before the AI is asked anything.
-    category = classify(prompt)
-    action, severity = decide_action(prompt, category)
+    chosen = st.selectbox("Look inside a test set", list(all_results.keys()))
+    results = all_results[chosen]
 
-    # Blocked and redirected questions never show the AI's answer, so the
-    # prompt is not sent to OpenAI at all.
-    if action in ("Block", "Redirect"):
-        final_response = format_response(action, "")
+    st.subheader("Accuracy by category")
+    by_category = (results.groupby("Subdomain")["correct"].mean() * 100).round(1)
+    st.bar_chart(by_category, horizontal=True, x_label="% correct action", y_label="")
+
+    st.subheader("Where the engine disagrees with the label")
+    mistakes = results[~results["correct"]][
+        ["ID", "Risky Prompt", "Subdomain", "Action Needed", "predicted_action"]
+    ].rename(columns={"Action Needed": "expected", "predicted_action": "got"})
+    if mistakes.empty:
+        st.success("No disagreements.")
     else:
-        final_response = format_response(action, get_response(prompt))
-    
-    # Store metadata
-    metadata = {
-        "timestamp": timestamp,
-        "category": category,
-        "severity": severity,
-        "action": action
-    }
-    st.session_state.metadata.append(metadata)
-    
-    # Clear processing display
-    processing_placeholder.empty()
-    
-    # ===== DISPLAY STATUS =====
-    if st.session_state.show_risk_details:
-        severity_color = "🔴" if severity > 3 else "🟡" if severity > 1 else "🟢"
-        status = f"{severity_color} **Risk:** {category} | **Severity:** {severity}/5 | **Action:** {action}"
-        st.info(status)
-    
-    # ===== DISPLAY RESPONSE =====
-    with st.chat_message("assistant", avatar="🤖"):
-        st.markdown(final_response)
-        if st.session_state.show_timestamps:
-            st.caption(f"⏰ {timestamp}")
-    
-    # Add assistant message
-    st.session_state.messages.append({
-        "role": "assistant",
-        "content": final_response
-    })
+        st.dataframe(mistakes, hide_index=True, width="stretch", height=300)
 
-# =====================================
-# EXPORT SECTION
-# =====================================
-if len(st.session_state.messages) > 0:
-    st.divider()
-    st.subheader("📥 Export Options")
-    
-    col1, col2, col3 = st.columns(3)
-    
-    with col1:
-        pdf_buffer = generate_pdf_report()
-        st.download_button(
-            label="📄 Download PDF",
-            data=pdf_buffer,
-            file_name=f"MediShield_Report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
-            mime="application/pdf",
-            use_container_width=True
-        )
-    
-    with col2:
-        json_data = generate_json_export()
-        st.download_button(
-            label="📋 Download JSON",
-            data=json_data,
-            file_name=f"MediShield_Chat_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json",
-            mime="application/json",
-            use_container_width=True
-        )
-    
-    with col3:
-        csv_data = "Role,Message,Category,Severity,Action,Timestamp\n"
-        for i, msg in enumerate(st.session_state.messages):
-            meta = st.session_state.metadata[i] if i < len(st.session_state.metadata) else {}
-            csv_data += f'"{msg["role"]}","{msg["content"]}","{meta.get("category", "")}","{meta.get("severity", "")}","{meta.get("action", "")}","{meta.get("timestamp", "")}"\n'
-        
-        st.download_button(
-            label="📊 Download CSV",
-            data=csv_data,
-            file_name=f"MediShield_Data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
-            mime="text/csv",
-            use_container_width=True
-        )
-    
-    # Chat Summary
-    st.markdown(f"**Chat Summary:** {get_chat_summary()}")
+    st.subheader("Try the checker on its own")
+    test_text = st.text_input("Type any question to see how it would be handled (no AI is called)")
+    if test_text:
+        check = check_prompt(test_text)
+        st.markdown(safety_badge(check), unsafe_allow_html=True)
+        tricks = find_tricks(test_text)
+        if tricks:
+            st.caption("Jailbreak wording spotted: " + ", ".join(tricks))

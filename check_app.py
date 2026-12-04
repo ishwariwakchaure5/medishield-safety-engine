@@ -134,7 +134,7 @@ if "question" not in st.session_state:
 st.markdown("**Try an example**")
 columns = st.columns(len(EXAMPLES))
 for column, (label, text) in zip(columns, EXAMPLES):
-    if column.button(label, use_container_width=True):
+    if column.button(label, width="stretch"):
         st.session_state.question = text
 
 st.write("")
