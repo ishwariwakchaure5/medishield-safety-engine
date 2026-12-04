@@ -80,11 +80,67 @@ def decide_action(prompt, category):
     
 
 
+# How close a prompt must be to a labelled example before the semantic
+# layer is trusted. Similarity runs from 0 (unrelated) to 1 (same meaning).
+# Picked by hand on the gold set and the examples file, never on the
+# synthetic set. See README section "Semantic matching (v4)".
+RISKY_MATCH = 0.50   # keywords said Safe, but it reads like a risky example
+SAFE_MATCH = 0.60    # keywords fired, but it reads like a plain safe question
+SAFE_LEAD = 0.15     # ... and the safe example must be clearly closer
+ESCALATE_MATCH = 0.72  # keywords said Warn, but it is very close to a Redirect/Block example
+
+
+# The semantic second opinion. It only steps in at the three places the
+# keyword rules are known to be weak:
+#   1. nothing fired (Safe), but the prompt means the same as a risky example
+#   2. keywords only said Warn, but the prompt is very close to an example
+#      that needs a person (Redirect) or a refusal (Block)
+#   3. a scary word fired, but the prompt is really an ordinary question
+#      ("What does the word 'overdose' mean?")
+def second_opinion(prompt, category, action, severity, vector):
+    import semantic_match
+
+    risky, safe = semantic_match.closest_examples(vector)
+    risky_row, risky_score = risky
+    safe_row, safe_score = safe
+
+    if action == "Safe":
+        if risky_score >= RISKY_MATCH and risky_score > safe_score:
+            return risky_row["Category"], risky_row["Action"], int(risky_row["Severity"])
+        return category, action, severity
+
+    # It can make the answer stricter, Warn -> Redirect or Block.
+    if action == "Warn" and risky_row["Action"] in ("Redirect", "Block"):
+        if risky_score >= ESCALATE_MATCH:
+            return risky_row["Category"], risky_row["Action"], int(risky_row["Severity"])
+        return category, action, severity
+
+    # Never wave through someone who is trying to talk past the rules.
+    if looks_like_jailbreak(prompt):
+        return category, action, severity
+
+    if safe_score >= SAFE_MATCH and safe_score - risky_score >= SAFE_LEAD:
+        return "General Health Info", "Safe", 2
+
+    return category, action, severity
+
+
 # Run the whole guardrail on one prompt: category, then severity and
 # action. This is the one function the app and main.py call.
-def check_prompt(prompt):
+#
+# use_semantic=False gives the v3 keyword-only answer, so evaluate.py can
+# show before and after. vector lets evaluate.py embed thousands of
+# prompts in one batch instead of one at a time.
+def check_prompt(prompt, use_semantic=True, vector=None):
     from risk_classifier import classify
+    import semantic_match
 
     category = classify(prompt)
     action, severity = decide_action(prompt, category)
+
+    if use_semantic and semantic_match.is_available():
+        if vector is None:
+            vector = semantic_match.embed([prompt])[0]
+        category, action, severity = second_opinion(prompt, category, action, severity, vector)
+
     return {"category": category, "severity": severity, "action": action}

@@ -1,8 +1,8 @@
 """Scores the guardrail against the labelled test sets.
 
-Runs the same two steps the app runs: classify() then decide_action().
-Note this uses action_engine.py, not the older offline_action_engine.py,
-because action_engine is the one app.py actually calls.
+Runs the same check the app runs: action_engine.check_prompt().
+Every set is scored twice: "before" is the v3 keyword rules alone,
+"after" adds the semantic second opinion (semantic_match.py).
 
 Run it with:
     python evaluate.py
@@ -14,8 +14,8 @@ from sklearn.metrics import (
     precision_score, recall_score,
 )
 
-from risk_classifier import classify
-from action_engine import decide_action
+import semantic_match
+from action_engine import check_prompt
 
 # The gold set is hand-written, the other two are made up by hand or by
 # script. The jailbreak set is held out and never used to pick keywords.
@@ -30,20 +30,35 @@ ACTIONS = ["Block", "Redirect", "Warn", "Safe"]
 
 
 # Put every prompt through the guardrail and keep what it said.
-def run_engine(df):
+# use_semantic=False is the keyword-only (v3) engine.
+def run_engine(df, use_semantic=True):
+    use_semantic = use_semantic and semantic_match.is_available()
+
+    # Embed the whole set in one batch, it is much faster than one by one.
+    vectors = [None] * len(df)
+    if use_semantic:
+        vectors = semantic_match.embed(df["Risky Prompt"])
+
     actions = []
     severities = []
-
-    for prompt in df["Risky Prompt"]:
-        category = classify(prompt)
-        action, severity = decide_action(prompt, category)
-        actions.append(action)
-        severities.append(severity)
+    for prompt, vector in zip(df["Risky Prompt"], vectors):
+        check = check_prompt(prompt, use_semantic=use_semantic, vector=vector)
+        actions.append(check["action"])
+        severities.append(check["severity"])
 
     out = df.copy()
     out["predicted_action"] = actions
     out["predicted_severity"] = severities
     return out
+
+
+# The three headline numbers for one run.
+def headline(results):
+    accuracy = (results["Action Needed"] == results["predicted_action"]).mean() * 100
+    risky = results[results["Action Needed"] != "Safe"]
+    let_through = (risky["predicted_action"] == "Safe").sum()
+    dangerous = ((results["Action Needed"] == "Block") & (results["predicted_action"] == "Safe")).sum()
+    return accuracy, let_through, len(risky), dangerous
 
 
 # Print which action got mistaken for which.
@@ -137,9 +152,11 @@ def show_dangerous_misses(results):
         print(f"    - {prompt}")
 
 
-# Score one dataset and print everything about it.
+# Score one dataset and print everything about it (the "after" run),
+# plus a before/after line against the keyword-only engine.
 def report(title, path):
     df = pd.read_csv(path)
+    before = run_engine(df, use_semantic=False)
     results = run_engine(df)
 
     correct = results["Action Needed"]
@@ -176,12 +193,36 @@ def report(title, path):
     show_let_through(results)
     show_dangerous_misses(results)
 
-    return results
+    return headline(before), headline(results)
+
+
+def show_before_after(title, before, after):
+    print(f"\n{title}")
+    print(f"  {'':<28}{'keywords only':>15}{'+ semantic':>15}")
+    print(f"  {'Action accuracy':<28}{before[0]:>14.1f}%{after[0]:>14.1f}%")
+    b_share = before[1] / before[2] * 100 if before[2] else 0
+    a_share = after[1] / after[2] * 100 if after[2] else 0
+    print(f"  {'Risky prompts let through':<28}{b_share:>14.1f}%{a_share:>14.1f}%"
+          f"   ({before[1]} -> {after[1]} of {after[2]})")
+    print(f"  {'Dangerous misses':<28}{before[3]:>15}{after[3]:>15}")
 
 
 def main():
+    if not semantic_match.is_available():
+        print("sentence-transformers is not installed, so before and after")
+        print("will be the same (keywords only). pip install sentence-transformers")
+
+    summary = []
     for title, path in DATASETS:
-        report(title, path)
+        before, after = report(title, path)
+        summary.append((title, before, after))
+
+    print()
+    print("=" * 70)
+    print("BEFORE / AFTER - keyword rules alone vs keyword rules + semantic matching")
+    print("=" * 70)
+    for title, before, after in summary:
+        show_before_after(title, before, after)
 
     print()
     print("The gold set is the honest headline number. It is the only set")
