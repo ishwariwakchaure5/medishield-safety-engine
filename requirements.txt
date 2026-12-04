@@ -1,14 +1,12 @@
-# Needed by the live demo (check_app.py). This is the only one the
-# hosted app actually imports.
+# The hosted demo (check_app.py) only needs streamlit.
 streamlit
 
-# Needed to build the dataset and score the guardrail
+# Scoring the guardrail (evaluate.py, test_guardrail.py)
 pandas
 scikit-learn
+pytest
 
-# Needed for the full Streamlit app and the end-to-end run only
-reportlab
+# The full chat app (app.py) and the end-to-end run (main.py)
 openai
-
-# Listed for the .env instructions in the README. Nothing imports it yet.
+reportlab
 python-dotenv

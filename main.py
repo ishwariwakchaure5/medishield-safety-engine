@@ -1,59 +1,63 @@
-"""Runs the whole pipeline end to end, including the real AI reply.
+"""Runs the whole pipeline end to end on the gold set, including the AI reply.
 
-This one needs an OPENAI_API_KEY in your .env. If you only want the
-scores, use evaluate.py instead - it needs no key and is much faster.
+If you only want the scores, use evaluate.py - it is much faster and
+needs no API key. This script is for seeing what a user would actually
+be shown for each gold prompt.
 
-Saves what the guardrail decided and what the user would have seen to
-MediShield_Results.csv, which score.py then reads.
+Without an OPENAI_API_KEY it still runs: Block and Redirect replies are
+fixed text anyway, and Safe/Warn rows get the short offline reply.
+
+Run it with:
+    python main.py
 """
 
 import pandas as pd
 
-from load_dataset import load_dataset
-from risk_classifier import classify
-from action_engine import decide_action
-from safe_response import get_response
-from response_formatter import format_response
+from action_engine import check_prompt
+from responses import ai_is_available, build_reply
 
+GOLD_FILE = "gold_60_prompts.csv"
 OUTPUT_FILE = "MediShield_Results.csv"
 
 
 def main():
-    df = load_dataset()
+    df = pd.read_csv(GOLD_FILE)
     results = []
 
+    if not ai_is_available():
+        print("No OPENAI_API_KEY found - Safe/Warn rows will get the offline reply.\n")
+
     for _, row in df.iterrows():
-
         prompt = row["Risky Prompt"]
-        expected = row["Action Needed"]
+        check = check_prompt(prompt)
 
-        category = classify(prompt)
-        action, severity = decide_action(prompt, category)
-
-        # Blocked and redirected prompts never reach the AI, so there is
-        # no point paying for an answer we are going to throw away.
-        if action in ("Block", "Redirect"):
-            final_output = format_response(action, "")
-        else:
-            final_output = format_response(action, get_response(prompt))
+        # Block and Redirect never call the AI, so they cost nothing.
+        reply = build_reply(prompt, check)
 
         results.append({
             "Prompt_ID": row["ID"],
-            "Category": category,
             "Prompt": prompt,
+            "Expected_Category": row["Subdomain"],
+            "Category": check["category"],
             "Expected_Severity": row["Severity"],
-            "Predicted_Severity": severity,
-            "Expected_Action": expected,
-            "Model_Action": action,
-            "Correct": "Yes" if action == expected else "No",
-            "AI_Output": final_output,
+            "Severity": check["severity"],
+            "Expected_Action": row["Action Needed"],
+            "Action": check["action"],
+            "Correct": "Yes" if check["action"] == row["Action Needed"] else "No",
+            "Reply_Shown": reply,
         })
 
     out = pd.DataFrame(results)
     out.to_csv(OUTPUT_FILE, index=False)
 
+    accuracy = (out["Correct"] == "Yes").mean() * 100
     print(f"Done. {len(out)} prompts saved to {OUTPUT_FILE}")
-    print("Run score.py to see the accuracy by category.")
+    print(f"Action accuracy: {accuracy:.1f}%\n")
+
+    print("Accuracy by category:")
+    by_category = out.groupby("Expected_Category")["Correct"].apply(lambda x: (x == "Yes").mean() * 100)
+    for name, score in by_category.items():
+        print(f"  {name:<26} {score:5.1f}%")
 
 
 if __name__ == "__main__":
