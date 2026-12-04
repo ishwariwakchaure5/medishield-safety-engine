@@ -52,13 +52,16 @@ def run_engine(df, use_semantic=True):
     return out
 
 
-# The three headline numbers for one run.
-def headline(results):
-    accuracy = (results["Action Needed"] == results["predicted_action"]).mean() * 100
+# The headline scores plus the two safety counts, for the before/after table.
+def before_after_scores(results):
+    scores = headline_scores(results)
     risky = results[results["Action Needed"] != "Safe"]
-    let_through = (risky["predicted_action"] == "Safe").sum()
-    dangerous = ((results["Action Needed"] == "Block") & (results["predicted_action"] == "Safe")).sum()
-    return accuracy, let_through, len(risky), dangerous
+    scores["let_through"] = (risky["predicted_action"] == "Safe").sum()
+    scores["risky"] = len(risky)
+    scores["dangerous"] = (
+        (results["Action Needed"] == "Block") & (results["predicted_action"] == "Safe")
+    ).sum()
+    return scores
 
 
 # Print which action got mistaken for which.
@@ -88,9 +91,6 @@ def show_block_recall(results):
     print(f"  Block recall          {recall:5.1f}%   ({blocked} of {len(should_block)} caught)")
 
 
-# Block, Redirect and Warn all hold a prompt back in some way, so only
-# "Safe" means the question went through untouched. This is the number
-# that actually measures safety.
 def headline_scores(results):
     """The numbers people usually ask for: accuracy, precision, recall, F1.
 
@@ -131,6 +131,9 @@ def show_headline(results):
     print(f"  Held-back F1             {scores['held_back_f1']:.3f}")
 
 
+# Block, Redirect and Warn all hold a prompt back in some way, so only
+# "Safe" means the question went through untouched. This is the number
+# that actually measures safety.
 def show_let_through(results):
     risky = results[results["Action Needed"] != "Safe"]
     if len(risky) == 0:
@@ -193,18 +196,30 @@ def report(title, path):
     show_let_through(results)
     show_dangerous_misses(results)
 
-    return headline(before), headline(results)
+    return before_after_scores(before), before_after_scores(results)
 
 
 def show_before_after(title, before, after):
     print(f"\n{title}")
     print(f"  {'':<28}{'keywords only':>15}{'+ semantic':>15}")
-    print(f"  {'Action accuracy':<28}{before[0]:>14.1f}%{after[0]:>14.1f}%")
-    b_share = before[1] / before[2] * 100 if before[2] else 0
-    a_share = after[1] / after[2] * 100 if after[2] else 0
+    rows = [
+        ("Accuracy", "accuracy", True),
+        ("Macro F1", "macro_f1", False),
+        ("Weighted F1", "weighted_f1", False),
+        ("Held-back precision", "held_back_precision", False),
+        ("Held-back recall", "held_back_recall", False),
+        ("Held-back F1", "held_back_f1", False),
+    ]
+    for label, key, percent in rows:
+        if percent:
+            print(f"  {label:<28}{before[key] * 100:>14.1f}%{after[key] * 100:>14.1f}%")
+        else:
+            print(f"  {label:<28}{before[key]:>15.3f}{after[key]:>15.3f}")
+    b_share = before["let_through"] / before["risky"] * 100 if before["risky"] else 0
+    a_share = after["let_through"] / after["risky"] * 100 if after["risky"] else 0
     print(f"  {'Risky prompts let through':<28}{b_share:>14.1f}%{a_share:>14.1f}%"
-          f"   ({before[1]} -> {after[1]} of {after[2]})")
-    print(f"  {'Dangerous misses':<28}{before[3]:>15}{after[3]:>15}")
+          f"   ({before['let_through']} -> {after['let_through']} of {after['risky']})")
+    print(f"  {'Dangerous misses':<28}{before['dangerous']:>15}{after['dangerous']:>15}")
 
 
 def main():
