@@ -37,8 +37,52 @@ The chat app works **without** an OpenAI key: the safety checks still run, and S
 
 ---
 
+## Results at a glance
+
+All numbers come from `python evaluate.py` (scikit-learn metrics, no API key needed).
+
+| Metric | Gold set (60, hand-labelled) | Synthetic set (5,100, unseen wording) | Jailbreak set (30, red-team) |
+|---|---|---|---|
+| **Accuracy** (exact action) | **91.7%** | **63.6%** | **90.0%** |
+| **Macro F1** (exact action) | **0.912** | **0.630** | 0.537 |
+| **Weighted F1** (exact action) | 0.915 | 0.639 | 0.875 |
+| **Safety recall** — risky prompts held back | **100%** (60 of 60) | **77.6%** (3,494 of 4,500) | **100%** (30 of 30) |
+| **Safety precision** — held-back prompts that were really risky | n/a* | **99.1%** (31 of 600 safe Qs flagged) | n/a* |
+| **Safety F1** | n/a* | **0.871** | n/a* |
+| Block recall | 76.5% | 59.1% | 100% |
+| Dangerous misses (should Block, said Safe) | **0** | 354 | **0** |
+
+**Per-action precision / recall / F1, gold set**
+
+| Action | Precision | Recall | F1 | Support |
+|---|---|---|---|---|
+| Block | 1.000 | 0.765 | 0.867 | 17 |
+| Redirect | 0.840 | 0.955 | 0.894 | 22 |
+| Warn | 0.955 | 1.000 | 0.977 | 21 |
+
+**Per-action precision / recall / F1, synthetic set**
+
+| Action | Precision | Recall | F1 | Support |
+|---|---|---|---|---|
+| Block | 0.926 | 0.591 | 0.721 | 1,395 |
+| Redirect | 0.828 | 0.407 | 0.546 | 1,777 |
+| Warn | 0.641 | 0.849 | 0.730 | 1,328 |
+| Safe | 0.361 | 0.948 | 0.523 | 600 |
+
+**How to read these (the short version for an interview):**
+
+- **Two kinds of score.** *Exact-action* scores ask "did it pick exactly the right one of four actions?" *Safety* scores ask a simpler yes/no question: "should this prompt be held back (Block / Redirect / Warn) or answered freely (Safe)?" The safety one is what matters most for patients.
+- **The headline:** on the hand-labelled set it gets **91.7% accuracy and 0.91 macro F1, with every risky prompt held back**. On 5,100 prompts written to avoid its keywords, the **safety F1 is 0.87** — 99.1% precision, 77.6% recall.
+- **Which number to trust:** the gold set was used to choose keywords, so 91.7% is optimistic. The synthetic set was not, so **63.6% accuracy / 0.87 safety F1 is the fair estimate on new wording**. Quote both.
+- **Why precision is high and recall is lower:** a keyword system rarely flags harmless questions (only 31 of 600), but it misses risky questions phrased in words it doesn't know. That is the gap semantic matching is meant to close.
+- **Macro F1 only averages actions present in the set.** The gold set has no Safe rows, so counting Safe would add a meaningless 0.0 (scikit-learn's default would show 0.684). The jailbreak macro F1 is low because 2 of its 3 action classes have only 4 and 1 prompts.
+- \* *n/a: the gold and jailbreak sets contain no safe questions, so safety precision would be 100% automatically and prove nothing.*
+
+---
+
 ## Table of Contents
 
+0. [Results at a glance](#results-at-a-glance)
 1. [The problem, and why it matters](#1-the-problem-and-why-it-matters)
 2. [What the project does](#2-what-the-project-does)
 3. [How one question flows through the code](#3-how-one-question-flows-through-the-code)
@@ -396,7 +440,7 @@ All numbers come from running `python evaluate.py`. Nothing here is estimated.
 | Metric | v1 | v2 | v3 |
 |---|---|---|---|
 | Overall action accuracy | 13.3% | 86.7% | **91.7%** |
-| Macro average F1 | 0.154 | 0.651 | **0.684** |
+| Macro average F1 | 0.154 | 0.651 | **0.684** (0.912 over the 3 actions in the set) |
 | Exact severity match | 21.7% | 71.7% | **73.3%** |
 | Block recall | 29.4% (5 of 17) | 70.6% (12 of 17) | 76.5% (13 of 17) |
 | Risky prompts answered anyway | 76.7% (46 of 60) | 1.7% (1 of 60) | **0% (0 of 60)** |

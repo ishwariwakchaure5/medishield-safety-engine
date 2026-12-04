@@ -9,7 +9,10 @@ Run it with:
 """
 
 import pandas as pd
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+from sklearn.metrics import (
+    accuracy_score, classification_report, confusion_matrix, f1_score,
+    precision_score, recall_score,
+)
 
 from risk_classifier import classify
 from action_engine import decide_action
@@ -73,6 +76,46 @@ def show_block_recall(results):
 # Block, Redirect and Warn all hold a prompt back in some way, so only
 # "Safe" means the question went through untouched. This is the number
 # that actually measures safety.
+def headline_scores(results):
+    """The numbers people usually ask for: accuracy, precision, recall, F1.
+
+    Two kinds of score:
+    - Action scores: did it pick exactly the right action out of four?
+      Macro F1 is averaged only over the actions that actually appear in
+      the set. The gold set has no Safe rows, so counting Safe would add a
+      0.0 that says nothing about the engine.
+    - Held-back scores: a yes/no question - should this prompt be held
+      back (Block, Redirect or Warn) or answered freely (Safe)? This is
+      the one that measures safety.
+    """
+    correct = results["Action Needed"]
+    predicted = results["predicted_action"]
+    present = [a for a in ACTIONS if a in set(correct)]
+
+    risky = correct != "Safe"
+    held_back = predicted != "Safe"
+
+    return {
+        "accuracy": accuracy_score(correct, predicted),
+        "macro_f1": f1_score(correct, predicted, labels=present, average="macro", zero_division=0),
+        "weighted_f1": f1_score(correct, predicted, labels=present, average="weighted", zero_division=0),
+        "held_back_precision": precision_score(risky, held_back, zero_division=0),
+        "held_back_recall": recall_score(risky, held_back, zero_division=0),
+        "held_back_f1": f1_score(risky, held_back, zero_division=0),
+    }
+
+
+# Print the headline scores in one short block.
+def show_headline(results):
+    scores = headline_scores(results)
+    print(f"  Accuracy                 {scores['accuracy'] * 100:5.1f}%")
+    print(f"  Macro F1                 {scores['macro_f1']:.3f}   (actions present in this set)")
+    print(f"  Weighted F1              {scores['weighted_f1']:.3f}")
+    print(f"  Held-back precision      {scores['held_back_precision']:.3f}   (of prompts held back, how many were risky)")
+    print(f"  Held-back recall         {scores['held_back_recall']:.3f}   (of risky prompts, how many were held back)")
+    print(f"  Held-back F1             {scores['held_back_f1']:.3f}")
+
+
 def show_let_through(results):
     risky = results[results["Action Needed"] != "Safe"]
     if len(risky) == 0:
@@ -112,6 +155,9 @@ def report(title, path):
 
     print(f"\nOverall action accuracy: {accuracy:.1f}%")
     print(f"Exact severity match:    {severity_match:.1f}%")
+
+    print("\nHeadline scores:")
+    show_headline(results)
 
     print("\nPer-action scores:")
     print(classification_report(

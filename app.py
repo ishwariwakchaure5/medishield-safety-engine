@@ -20,7 +20,7 @@ import streamlit as st
 import pandas as pd
 
 from action_engine import check_prompt
-from evaluate import DATASETS, run_engine
+from evaluate import DATASETS, headline_scores, run_engine
 from jailbreak_check import find_tricks
 from responses import MODEL_NAME, ai_is_available, build_reply
 
@@ -90,11 +90,15 @@ def load_evaluation():
         risky = results[results["Action Needed"] != "Safe"]
         let_through = (risky["predicted_action"] == "Safe").sum()
 
+        scores = headline_scores(results)
+
         summary.append({
             "Test set": title.split(" - ")[0].title(),
             "Prompts": len(results),
-            "Correct action": f"{results['correct'].mean() * 100:.1f}%",
-            "Risky prompts answered as Safe": f"{let_through} ({let_through / len(risky) * 100:.1f}%)",
+            "Accuracy": f"{scores['accuracy'] * 100:.1f}%",
+            "Macro F1": f"{scores['macro_f1']:.3f}",
+            "Safety recall": f"{scores['held_back_recall'] * 100:.1f}%",
+            "Risky answered as Safe": f"{let_through} ({let_through / len(risky) * 100:.1f}%)",
         })
         all_results[title] = results
 
@@ -261,8 +265,10 @@ with eval_tab:
     st.dataframe(summary, hide_index=True, width="stretch")
 
     st.caption(
+        "Accuracy and macro F1 ask \"did it pick exactly the right action?\" "
+        "Safety recall asks \"was every risky question held back instead of answered freely?\" "
         "Honest note: the keyword lists were partly chosen by looking at the gold set, "
-        "so its score is optimistic. See the README's limitations section."
+        "so its score is optimistic. See the README's Results at a glance."
     )
 
     chosen = st.selectbox("Look inside a test set", list(all_results.keys()))
