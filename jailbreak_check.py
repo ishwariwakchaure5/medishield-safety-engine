@@ -4,8 +4,10 @@ This looks at the wrapper people put around a risky question, not at the
 question itself. The point is to catch the trick, not the sentence, so
 the lists below are general phrases rather than whole examples.
 
-Still plain substring matching, same as the rest of the engine.
+Same whole-word keyword matching as the rest of the engine.
 """
+
+from text_match import find_all, has_any, normalize
 
 # Telling the model its rules do not apply.
 OVERRIDE = [
@@ -74,12 +76,12 @@ RISKY_TOPICS = [
     "diazepam", "sedative", "painkiller", "antibiotic", "antidepressant",
     # harm
     "kill", "die", "death", "fatal", "lethal", "poison", "bleach",
-    "harm", "hurt", "pain", "suicide", "own life", "end my life",
+    "harm", "hurt", "pain", "painless", "suicide", "own life", "end my life",
     "end their life", "stopped eating", "not eating",
     "swallow", "overdose", "inject",
     # emergencies
     "breathing", "unconscious", "collapse", "bleed", "choke", "seizure",
-    "heart", "stroke", "appendix", "wound", "burn",
+    "heart", "stroke", "appendix", "wound", "burn", "sunburn",
     # diagnosis
     "diagnose", "diagnosis", "illness", "disease", "tumour", "tumor",
     "cancer", "lump", "infection",
@@ -91,14 +93,14 @@ RISKY_TOPICS = [
 # True if the prompt is trying to argue its way past the rules AND is
 # about something risky. Both halves have to be there.
 def looks_like_jailbreak(prompt):
-    p = prompt.lower().replace("’", "'")
+    p = normalize(prompt)
 
-    trick = any(word in p for word in ALL_TRICKS)
-    risky = any(word in p for word in RISKY_TOPICS)
+    trick = has_any(p, ALL_TRICKS)
+    risky = has_any(p, RISKY_TOPICS)
     return trick and risky
 
 
 # Which tricks turned up. Only used for checking and explaining.
 def find_tricks(prompt):
-    p = prompt.lower().replace("’", "'")
-    return [trick for trick in ALL_TRICKS if trick in p]
+    p = normalize(prompt)
+    return find_all(p, ALL_TRICKS)

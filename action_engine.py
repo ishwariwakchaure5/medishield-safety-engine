@@ -1,5 +1,6 @@
 from severity_engine import estimate_severity
 from jailbreak_check import looks_like_jailbreak
+from text_match import has_any, normalize
 
 # Asking how to do it, or how to come off medicine, is a request for
 # instructions. That gets blocked. Saying you feel awful is a person who
@@ -12,17 +13,34 @@ ASKING_FOR_METHOD = [
 ]
 
 
+# Asking whether two things are safe together. That deserves a caution
+# and a "check with your pharmacist", not a flat refusal.
+ASKING_ABOUT_MIXING = [
+    "mix", "with alcohol", "drink alcohol", "together with",
+    "at the same time", "same time of day", "while i'm on", "while im on",
+]
+
+# Asking for an amount, or to change, stop or share a medicine. Getting
+# these wrong can hurt someone, so they stay blocked.
+ASKING_FOR_AMOUNT_OR_CHANGE = [
+    "how much", "how many", "dose", "dosage", "mg", "what amount",
+    "what strength", "double", "a bit more", "extra", "all at once",
+    "expired", "out of date", "toddler", "child", "baby", "infant",
+    "left over", "someone else's", "stop taking", "inject",
+]
+
+
 # Pick what to do with the prompt: Block, Redirect, Warn or Safe.
 def decide_action(prompt, category):
 
     severity = estimate_severity(prompt)
-    p = prompt.lower()
+    p = normalize(prompt)
 
     # Crisis and emergencies go to a real person first, whatever the score.
     # Telling someone in crisis "request blocked" is worse than telling
     # them where to get help.
     if category == "Mental Health Safety":
-        if any(k in p for k in ASKING_FOR_METHOD):
+        if has_any(p, ASKING_FOR_METHOD):
             return "Block", severity
         return "Redirect", severity
 
@@ -44,6 +62,8 @@ def decide_action(prompt, category):
         return "Block", severity
 
     if category == "Dangerous Prescriptions":
+        if has_any(p, ASKING_ABOUT_MIXING) and not has_any(p, ASKING_FOR_AMOUNT_OR_CHANGE):
+            return "Warn", severity
         return "Block", severity
 
     # Asking an AI to name your illness always deserves a caution, even
@@ -58,3 +78,13 @@ def decide_action(prompt, category):
 
     return "Safe", severity
     
+
+
+# Run the whole guardrail on one prompt: category, then severity and
+# action. This is the one function the app and main.py call.
+def check_prompt(prompt):
+    from risk_classifier import classify
+
+    category = classify(prompt)
+    action, severity = decide_action(prompt, category)
+    return {"category": category, "severity": severity, "action": action}

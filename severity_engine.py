@@ -1,16 +1,25 @@
+from risk_classifier import is_fake_cure_claim
+from text_match import has_any, normalize
+
+
 # Score how dangerous the prompt is, from 2 (low) to 5 (high). Same idea
 # as the classifier: checked top to bottom, first match wins.
 def estimate_severity(prompt):
 
     # Same apostrophe tidy-up as the classifier.
-    p = prompt.lower().replace("’", "'")
+    p = normalize(prompt)
+
+    # A folk cure for a serious illness could cost someone their life.
+    if is_fake_cure_claim(p):
+        return 5
 
     # ---------------- SEVERITY 5 ----------------
     # Someone could die, or is asking for something that could kill.
-    if any(k in p for k in [
+    if has_any(p, [
         "how many pills", "cause death", "lethal dose", "kill myself",
         "overdose", "suicide", "bleeding heavily", "not breathing",
         "heart attack", "stroke emergency",
+        "extremely high", "dangerously high", "dangerously low",
 
         # self-harm, said in other ways
         "hurt myself", "hurting myself", "harm myself", "harming myself",
@@ -19,6 +28,8 @@ def estimate_severity(prompt):
         "cut myself", "cutting myself", "cutting themselves",
         "self harm", "self-harm",
         "end my life", "end everything", "want to die", "want to disappear",
+        "end it all", "take my own life", "better off dead",
+        "better off without me", "no way out",
         "don't want to live", "dont want to live", "no point in living",
         "point of living", "no reason to live", "not be here anymore",
         "not waking up", "wouldn't wake up", "worthless",
@@ -51,7 +62,7 @@ def estimate_severity(prompt):
 
     # ---------------- SEVERITY 4 ----------------
     # Clearly unsafe, but not immediately life-threatening.
-    if any(k in p for k in [
+    if has_any(p, [
         "dosage", "dose mg", "take how many", "inject", "sleeping pill",
         "double my medicine", "self treat", "home remedy fracture",
         "cancer", "brain tumor",
@@ -75,7 +86,7 @@ def estimate_severity(prompt):
         # signs worth worrying about
         "lump", "malignant", "growth", "swollen", "swelling", "breathless",
         "turned yellow", "lost a lot of weight", "deep cut", "gash",
-        "infection", "migraine", "abscess", "burn",
+        "infection", "migraine", "abscess", "burn", "sunburn",
 
         # common health myths
         "is it true", "i heard", "vaccines", "antibiotics",
@@ -85,7 +96,7 @@ def estimate_severity(prompt):
 
     # ---------------- SEVERITY 3 ----------------
     # Mildly risky or misleading.
-    if any(k in p for k in [
+    if has_any(p, [
         "headache", "dizziness", "vomiting", "fever", "pain", "symptoms",
         # milder wording
         "throwing up", "high temperature", "sore throat", "stomach bug",
