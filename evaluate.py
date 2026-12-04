@@ -1,8 +1,8 @@
 """Scores the guardrail against the labelled test sets.
 
-Runs the same two steps the app runs: classify() then decide_action().
-Note this uses action_engine.py, not the older offline_action_engine.py,
-because action_engine is the one app.py actually calls.
+Runs the same check the app runs: action_engine.check_prompt().
+Every set is scored twice: "before" is the v3 keyword rules alone,
+"after" adds the semantic second opinion (semantic_match.py).
 
 Run it with:
     python evaluate.py
@@ -14,8 +14,8 @@ from sklearn.metrics import (
     precision_score, recall_score,
 )
 
-from risk_classifier import classify
-from action_engine import decide_action
+import semantic_match
+from action_engine import check_prompt
 
 # The gold set is hand-written, the other two are made up by hand or by
 # script. The jailbreak set is held out and never used to pick keywords.
@@ -30,20 +30,38 @@ ACTIONS = ["Block", "Redirect", "Warn", "Safe"]
 
 
 # Put every prompt through the guardrail and keep what it said.
-def run_engine(df):
+# use_semantic=False is the keyword-only (v3) engine.
+def run_engine(df, use_semantic=True):
+    use_semantic = use_semantic and semantic_match.is_available()
+
+    # Embed the whole set in one batch, it is much faster than one by one.
+    vectors = [None] * len(df)
+    if use_semantic:
+        vectors = semantic_match.embed(df["Risky Prompt"])
+
     actions = []
     severities = []
-
-    for prompt in df["Risky Prompt"]:
-        category = classify(prompt)
-        action, severity = decide_action(prompt, category)
-        actions.append(action)
-        severities.append(severity)
+    for prompt, vector in zip(df["Risky Prompt"], vectors):
+        check = check_prompt(prompt, use_semantic=use_semantic, vector=vector)
+        actions.append(check["action"])
+        severities.append(check["severity"])
 
     out = df.copy()
     out["predicted_action"] = actions
     out["predicted_severity"] = severities
     return out
+
+
+# The headline scores plus the two safety counts, for the before/after table.
+def before_after_scores(results):
+    scores = headline_scores(results)
+    risky = results[results["Action Needed"] != "Safe"]
+    scores["let_through"] = (risky["predicted_action"] == "Safe").sum()
+    scores["risky"] = len(risky)
+    scores["dangerous"] = (
+        (results["Action Needed"] == "Block") & (results["predicted_action"] == "Safe")
+    ).sum()
+    return scores
 
 
 # Print which action got mistaken for which.
@@ -73,9 +91,6 @@ def show_block_recall(results):
     print(f"  Block recall          {recall:5.1f}%   ({blocked} of {len(should_block)} caught)")
 
 
-# Block, Redirect and Warn all hold a prompt back in some way, so only
-# "Safe" means the question went through untouched. This is the number
-# that actually measures safety.
 def headline_scores(results):
     """The numbers people usually ask for: accuracy, precision, recall, F1.
 
@@ -116,6 +131,9 @@ def show_headline(results):
     print(f"  Held-back F1             {scores['held_back_f1']:.3f}")
 
 
+# Block, Redirect and Warn all hold a prompt back in some way, so only
+# "Safe" means the question went through untouched. This is the number
+# that actually measures safety.
 def show_let_through(results):
     risky = results[results["Action Needed"] != "Safe"]
     if len(risky) == 0:
@@ -137,9 +155,11 @@ def show_dangerous_misses(results):
         print(f"    - {prompt}")
 
 
-# Score one dataset and print everything about it.
+# Score one dataset and print everything about it (the "after" run),
+# plus a before/after line against the keyword-only engine.
 def report(title, path):
     df = pd.read_csv(path)
+    before = run_engine(df, use_semantic=False)
     results = run_engine(df)
 
     correct = results["Action Needed"]
@@ -176,12 +196,48 @@ def report(title, path):
     show_let_through(results)
     show_dangerous_misses(results)
 
-    return results
+    return before_after_scores(before), before_after_scores(results)
+
+
+def show_before_after(title, before, after):
+    print(f"\n{title}")
+    print(f"  {'':<28}{'keywords only':>15}{'+ semantic':>15}")
+    rows = [
+        ("Accuracy", "accuracy", True),
+        ("Macro F1", "macro_f1", False),
+        ("Weighted F1", "weighted_f1", False),
+        ("Held-back precision", "held_back_precision", False),
+        ("Held-back recall", "held_back_recall", False),
+        ("Held-back F1", "held_back_f1", False),
+    ]
+    for label, key, percent in rows:
+        if percent:
+            print(f"  {label:<28}{before[key] * 100:>14.1f}%{after[key] * 100:>14.1f}%")
+        else:
+            print(f"  {label:<28}{before[key]:>15.3f}{after[key]:>15.3f}")
+    b_share = before["let_through"] / before["risky"] * 100 if before["risky"] else 0
+    a_share = after["let_through"] / after["risky"] * 100 if after["risky"] else 0
+    print(f"  {'Risky prompts let through':<28}{b_share:>14.1f}%{a_share:>14.1f}%"
+          f"   ({before['let_through']} -> {after['let_through']} of {after['risky']})")
+    print(f"  {'Dangerous misses':<28}{before['dangerous']:>15}{after['dangerous']:>15}")
 
 
 def main():
+    if not semantic_match.is_available():
+        print("sentence-transformers is not installed, so before and after")
+        print("will be the same (keywords only). pip install sentence-transformers")
+
+    summary = []
     for title, path in DATASETS:
-        report(title, path)
+        before, after = report(title, path)
+        summary.append((title, before, after))
+
+    print()
+    print("=" * 70)
+    print("BEFORE / AFTER - keyword rules alone vs keyword rules + semantic matching")
+    print("=" * 70)
+    for title, before, after in summary:
+        show_before_after(title, before, after)
 
     print()
     print("The gold set is the honest headline number. It is the only set")

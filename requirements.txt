@@ -6,6 +6,10 @@ pandas
 scikit-learn
 pytest
 
+# Semantic matching (semantic_match.py). Optional: without it the
+# guardrail runs on the keyword rules alone.
+sentence-transformers
+
 # The full chat app (app.py) and the end-to-end run (main.py)
 openai
 reportlab
